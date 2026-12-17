@@ -106,4 +106,63 @@ function kuyrukYaz(liste) {
 function kuyrugaEkle(yontem, yol, veri) {
   const liste = kuyrukOku();
   const is = {
-    id: "is_" + Date.now().toString(36) + "_" + Math
+    id: "is_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
+    yontem,
+    yol,
+    veri,
+    zaman: new Date().toISOString()
+  };
+  liste.push(is);
+  kuyrukYaz(liste);
+  return is;
+}
+
+async function kuyruguBosalt() {
+  const liste = kuyrukOku();
+  if (liste.length === 0) return 0;
+  let gonderilen = 0;
+  const kalan = [];
+  for (const is of liste) {
+    try {
+      await istekGonder(is.yontem, is.yol, is.veri);
+      gonderilen++;
+    } catch (e) {
+      if (e instanceof BulutaUlasilamadi) {
+        kalan.push(is);
+      } else {
+        throw e;
+      }
+    }
+  }
+  kuyrukYaz(kalan);
+  return gonderilen;
+}
+
+// ------------------------------------------------- B10 + C2: idempotent ve çevrimdışı destekli ekleme
+async function arizaBildir(lab, cihaz, aciklama) {
+  const kimlik = "arz_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+  const kayit = { lab, cihaz, aciklama, durum: "acik", zaman: new Date().toISOString() };
+  const yol = `${AYAR.DUGUM}/${kimlik}`;
+  try {
+    await istekGonder("PUT", yol, kayit);
+  } catch (e) {
+    if (e instanceof BulutaUlasilamadi) {
+      kuyrugaEkle("PUT", yol, kayit);
+    } else {
+      throw e;
+    }
+  }
+  return kimlik;
+}
+
+async function arizalariListele() {
+  return (await istekGonder("GET", AYAR.DUGUM)) || {};
+}
+
+async function durumGuncelle(kimlik, durum) {
+  return istekGonder("PATCH", `${AYAR.DUGUM}/${kimlik}`, { durum });
+}
+
+async function arizaSil(kimlik) {
+  await istekGonder("DELETE", `${AYAR.DUGUM}/${kimlik}`);
+}
