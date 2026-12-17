@@ -56,11 +56,71 @@ async function istekGonder(yontem, yol, veri) {
   throw new BulutaUlasilamadi(`${AYAR.DENEME_SAYISI} denemede de cevap alınamadı: ${sonHata}`);
 }
 
-// ------------------------------------------------- B10: idempotent ekleme
+// ------------------------------------------------- C1: çevrimdışı kuyruk
+const KUYRUK_ANAHTARI = "arizalab_kuyruk_v1";
+
+function kuyrukOku() {
+  try {
+    const ham = localStorage.getItem(KUYRUK_ANAHTARI);
+    return ham ? JSON.parse(ham) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function kuyrukYaz(liste) {
+  localStorage.setItem(KUYRUK_ANAHTARI, JSON.stringify(liste));
+}
+
+function kuyrugaEkle(yontem, yol, veri) {
+  const liste = kuyrukOku();
+  const is = {
+    id: "is_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
+    yontem,
+    yol,
+    veri,
+    zaman: new Date().toISOString()
+  };
+  liste.push(is);
+  kuyrukYaz(liste);
+  return is;
+}
+
+async function kuyruguBosalt() {
+  const liste = kuyrukOku();
+  if (liste.length === 0) return 0;
+  let gonderilen = 0;
+  const kalan = [];
+  for (const is of liste) {
+    try {
+      await istekGonder(is.yontem, is.yol, is.veri);
+      gonderilen++;
+    } catch (e) {
+      if (e instanceof BulutaUlasilamadi) {
+        kalan.push(is);
+      } else {
+        throw e;
+      }
+    }
+  }
+  kuyrukYaz(kalan);
+  return gonderilen;
+}
+
+// ------------------------------------------------- B10 + C1: idempotent ve çevrimdışı destekli ekleme
 async function arizaBildir(lab, cihaz, aciklama) {
   const kimlik = "arz_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
   const kayit = { lab, cihaz, aciklama, durum: "acik", zaman: new Date().toISOString() };
-  await istekGonder("PUT", `${AYAR.DUGUM}/${kimlik}`, kayit);
+  const yol = `${AYAR.DUGUM}/${kimlik}`;
+  try {
+    await istekGonder("PUT", yol, kayit);
+  } catch (e) {
+    if (e instanceof BulutaUlasilamadi) {
+      kuyrugaEkle("PUT", yol, kayit);
+    } else {
+      throw e;
+    }
+  }
   return kimlik;
 }
 
