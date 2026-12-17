@@ -56,11 +56,12 @@ async function istekGonder(yontem, yol, veri) {
   throw new BulutaUlasilamadi(`${AYAR.DENEME_SAYISI} denemede de cevap alınamadı: ${sonHata}`);
 }
 
-// ------------------------------------------------------- B2-B5: CRUD
+// ------------------------------------------------- B10: idempotent ekleme
 async function arizaBildir(lab, cihaz, aciklama) {
+  const kimlik = "arz_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
   const kayit = { lab, cihaz, aciklama, durum: "acik", zaman: new Date().toISOString() };
-  const cevap = await istekGonder("POST", AYAR.DUGUM, kayit);
-  return cevap.name;
+  await istekGonder("PUT", `${AYAR.DUGUM}/${kimlik}`, kayit);
+  return kimlik;
 }
 
 async function arizalariListele() {
