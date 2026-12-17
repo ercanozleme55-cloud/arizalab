@@ -88,69 +88,58 @@ async function istekGonder(yontem, yol, veri) {
 }
 
 // ------------------------------------------------- C2: çevrimdışı kuyruk
-const KUYRUK_ANAHTARI = "arizalab_kuyruk_v1";
-
 function kuyrukOku() {
+  const ham = localStorage.getItem("kuyruk");
+  if (!ham) return [];
   try {
-    const ham = localStorage.getItem(KUYRUK_ANAHTARI);
-    return ham ? JSON.parse(ham) : [];
+    const liste = JSON.parse(ham);
+    if (!Array.isArray(liste)) throw new Error("kuyruk bir liste değil");
+    return liste;
   } catch (e) {
+    localStorage.setItem("kuyruk-bozuk-" + Date.now(), ham);
+    localStorage.removeItem("kuyruk");
+    console.error("Kuyruk okunamadı, kenara alındı:", e.message);
     return [];
   }
 }
 
 function kuyrukYaz(liste) {
-  localStorage.setItem(KUYRUK_ANAHTARI, JSON.stringify(liste));
+  localStorage.setItem("kuyruk", JSON.stringify(liste));
 }
 
 function kuyrugaEkle(yontem, yol, veri) {
   const liste = kuyrukOku();
-  const is = {
-    id: "is_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
-    yontem,
-    yol,
-    veri,
-    zaman: new Date().toISOString()
-  };
-  liste.push(is);
+  liste.push({ yontem, yol, veri });
   kuyrukYaz(liste);
-  return is;
 }
 
 async function kuyruguBosalt() {
   const liste = kuyrukOku();
-  if (liste.length === 0) return 0;
   let gonderilen = 0;
-  const kalan = [];
-  for (const is of liste) {
+  while (liste.length > 0) {
+    const is = liste[0];
     try {
       await istekGonder(is.yontem, is.yol, is.veri);
-      gonderilen++;
     } catch (e) {
-      if (e instanceof BulutaUlasilamadi) {
-        kalan.push(is);
-      } else {
-        throw e;
-      }
+      console.warn("Kuyruk durdu:", e.message);
+      break;
     }
+    liste.shift();
+    kuyrukYaz(liste);
+    gonderilen++;
   }
-  kuyrukYaz(kalan);
   return gonderilen;
 }
 
 // ------------------------------------------------- B10 + C2: idempotent ve çevrimdışı destekli ekleme
 async function arizaBildir(lab, cihaz, aciklama) {
-  const kimlik = "arz_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+  const kimlik = "ariza-" + crypto.randomUUID().replaceAll("-", "").slice(0, 12);
   const kayit = { lab, cihaz, aciklama, durum: "acik", zaman: new Date().toISOString() };
-  const yol = `${AYAR.DUGUM}/${kimlik}`;
   try {
-    await istekGonder("PUT", yol, kayit);
+    await istekGonder("PUT", `${AYAR.DUGUM}/${kimlik}`, kayit);
   } catch (e) {
-    if (e instanceof BulutaUlasilamadi) {
-      kuyrugaEkle("PUT", yol, kayit);
-    } else {
-      throw e;
-    }
+    if (!(e instanceof BulutaUlasilamadi)) throw e;
+    kuyrugaEkle("PUT", `${AYAR.DUGUM}/${kimlik}`, kayit);
   }
   return kimlik;
 }
