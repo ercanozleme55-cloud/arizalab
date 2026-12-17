@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ağ Katmanı Kontrol Aracı</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f2f4f5; color: #1d2a30; }
+    header { background: #3b2f6b; color: #fff; padding: 14px 16px; }
+    h1 { margin: 0; font-size: 1.15rem; }
+    main { max-width: 640px; margin: 0 auto; padding: 12px; }
+    button { font-size: 1rem; border: 0; border-radius: 8px; padding: 10px 14px; background: #3b2f6b; color: #fff; margin: 4px 4px 4px 0; }
+    button.ikincil { background: #e1dcf3; color: #3b2f6b; }
+    .test { background: #fff; border-radius: 10px; padding: 10px 12px; margin: 8px 0; border-left: 6px solid #c9d2d6; }
+    .test.gecti { border-left-color: #2e9b4f; } .test.kaldi { border-left-color: #c93c3c; } .test.calisiyor { border-left-color: #d9a400; }
+    .test b { display: block; }
+    .test pre { margin: 6px 0 0; white-space: pre-wrap; font-size: .8rem; color: #44545b; }
+    #sonuc { font-size: 1.2rem; font-weight: 700; margin: 12px 0; }
+    h2 { font-size: 1rem; margin-top: 24px; }
+    #cikti { background: #fff; border-radius: 10px; padding: 10px; white-space: pre-wrap; word-break: break-all; font-size: .8rem; min-height: 2em; }
+  </style>
+</head>
+<body>
+  <header><h1>🧪 Ağ Katmanı Kontrol Aracı</h1></header>
+  <main>
+    <p>Bu sayfa <code>ag.js</code> dosyanızı 7 testle sınar. Testler gerçek buluta yazar ve kendi kayıtlarını sonunda siler.
+       Test 6'da araç, isteğinizi buluta <b>iletir</b> ama cevabını size <b>hiç vermez</b>.</p>
+    <button id="calistir">Testleri çalıştır</button>
+    <div id="sonuc"></div>
+    <div id="testler"></div>
+
+    <h2>Bölüm C araçları</h2>
+    <button class="ikincil" id="kuyrukGoster">Kuyruğu göster</button>
+    <button class="ikincil" id="kuyrukBoz">Kuyruğu boz</button>
+    <button class="ikincil" id="jetonGoster">Jetonu göster ve çöz</button>
+    <button class="ikincil" id="jetonSil">Jetonu unut</button>
+    <div id="cikti"></div>
+  </main>
+
+  <script>
+    ["ayarlar.js", "ag.js"].forEach(function (ad) {
+      var s = document.createElement("script");
+      s.src = ad + "?t=" + Date.now();
+      s.async = false;
+      document.body.appendChild(s);
+    });
+  </script>
+  <script>
+    // ---------------------------------------------- ara istasyon (fetch sarmalayıcı)
+    const gercekFetch = window.fetch.bind(window);
+    const ARA = { mod: "gecir", kayipBitti: false, gunluk: [] };
+
+    window.fetch = async function (adres, secenek = {}) {
+      const url = String(adres);
+      if (!url.startsWith(AYAR.DB_URL)) return gercekFetch(adres, secenek);   // jeton isteği vb. dokunma
+      const yontem = (secenek.method || "GET").toUpperCase();
+      ARA.gunluk.push(yontem);
+
+      if (ARA.mod === "401") {
+        return new Response('{"error":"Permission denied"}', { status: 401 });
+      }
+      const yazma = ["POST", "PUT", "PATCH"].includes(yontem);
+      if (ARA.mod === "kayip" && yazma && !ARA.kayipBitti) {
+        ARA.kayipBitti = true;
+        const { signal, ...digerleri } = secenek;
+        await gercekFetch(adres, digerleri);          // istek buluta ULAŞIR, kayıt OLUŞUR
+        return new Promise((_, reddet) => {           // ...ama cevap hiç gelmez
+          const kes = () => reddet(new DOMException("İstek iptal edildi", "AbortError"));
+          if (signal && signal.aborted) return kes();
+          if (signal) signal.addEventListener("abort", kes);
+        });
+      }
+      return gercekFetch(adres, secenek);
+    };
+
+    // ---------------------------------------------- yardımcılar
+    async function dogrudan(yontem, yol) {             // sarmalayıcıyı atlayarak buluta bak
+      const r = await gercekFetch(await adresYap(yol), { method: yontem });
+      const m = await r.text();
+      return m ? JSON.parse(m) : null;
+    }
+    async function isaretliler(isaret) {
+      const hepsi = (await dogrudan("GET", AYAR.DUGUM)) || {};
+      const sonuc = {};
+      for (const [k, v] of Object.entries(hepsi)) if (v && String(v.aciklama).includes(isaret)) sonuc[k] = v;
+      return sonuc;
+    }
+    function sureli(promise, ms) {                     // takılırsa {bitti:false}
+      return Promise.race([
+        promise.then(deger => ({ bitti: true, deger }), hata => ({ bitti: true, hata })),
+        new Promise(coz => setTimeout(() => coz({ bitti: false }), ms))
+      ]);
+    }
+    function hataOzeti(e) { return e ? `${e.name}: ${e.message}` : ""; }
+
+    let puan = 0, toplam = 0;
+    function testKutusu(no, baslik) {
+      const d = document.createElement("div");
+      d.className = "test calisiyor";
+      d.innerHTML = `<b></b><pre>çalışıyor…</pre>`;
+      d.querySelector("b").textContent = `TEST ${no}: ${baslik}`;
+      document.getElementById("testler").append(d);
+      return (gecti, aciklama) => {
+        toplam++; if (gecti) puan++;
+        d.className = "test " + (gecti ? "gecti" : "kaldi");
+        d.querySelector("b").textContent = (gecti ? "✔ " : "✘ ") + `TEST ${no}: ${baslik}`;
+        d.querySelector("pre").textContent = aciklama || "";
+      };
+    }
+
+    // ---------------------------------------------- testler
+    async function testleriCalistir() {
+      const dugme = document.getElementById("calistir");
+      dugme.disabled = true;
+      document.getElementById("testler").innerHTML = "";
+      document.getElementById("sonuc").textContent = "";
+      puan = 0; toplam = 0;
+      ARA.mod = "gecir";
+
+      // 1
+      let bitir = testKutusu(1, "ag.js yüklü ve gerekli fonksiyonlar var");
+      const adlar = ["istekGonder", "arizaBildir", "arizalariListele", "durumGuncelle", "arizaSil", "adresYap"];
+      const eksik = adlar.filter(ad => typeof window[ad] !== "function");
+      bitir(eksik.length === 0, eksik.length ? "Eksik: " + eksik.join(", ") + "\nag.js'de yazım hatası olabilir: bilgisayarda F12 > Console'a bakın." : "");
+      if (eksik.length) { sonucYaz(); dugme.disabled = false; return; }
+
+      const isaret = "KONTROL-" + Math.random().toString(36).slice(2, 8);
+      let kimlik = null;
+
+      // 2
+      bitir = testKutusu(2, "arizaBildir() kayıt ekliyor ve kimliği döndürüyor");
+      ARA.gunluk = [];
+      let s = await sureli(arizaBildir("Lab-K", "PC-99", isaret + " normal"), 20000);
+      if (!s.bitti) bitir(false, "20 sn içinde bitmedi.");
+      else if (s.hata) bitir(false, hataOzeti(s.hata));
+      else {
+        const bulunan = await isaretliler(isaret);
+        if (typeof s.deger !== "string" || !(s.deger in bulunan)) {
+          bitir(false, `Dönen değer: ${JSON.stringify(s.deger)}\nBuluttaki kimlikler: ${Object.keys(bulunan).join(", ")}\nFonksiyon kaydın KİMLİĞİNİ (metin) döndürmeli.`);
+        } else {
+          const k = bulunan[s.deger];
+          const eksikAlan = ["lab", "cihaz", "aciklama", "durum", "zaman"].filter(a => !(a in k));
+          kimlik = s.deger;
+          bitir(eksikAlan.length === 0 && k.durum === "acik",
+            `Kimlik: ${kimlik} | Kullanılan istek: ${ARA.gunluk.join(", ")}` + (eksikAlan.length ? "\nEksik alanlar: " + eksikAlan.join(", ") : ""));
+        }
+      }
+
+      // 3
+      bitir = testKutusu(3, "arizalariListele() {kimlik: kayıt} nesnesi döndürüyor");
+      s = await sureli(arizalariListele(), 20000);
+      if (!s.bitti || s.hata) bitir(false, s.bitti ? hataOzeti(s.hata) : "Bitmedi.");
+      else {
+        const ok = s.deger && typeof s.deger === "object" && !Array.isArray(s.deger) && (!kimlik || kimlik in s.deger);
+        bitir(ok, ok ? "" : "Dönen değer beklenen biçimde değil. Hiç kayıt yoksa {} dönmeli.");
+      }
+
+      // 4
+      bitir = testKutusu(4, "durumGuncelle() sadece durumu değiştiriyor");
+      if (!kimlik) bitir(false, "Test 2 geçmeden yapılamaz.");
+      else {
+        ARA.gunluk = [];
+        s = await sureli(durumGuncelle(kimlik, "cozuldu"), 20000);
+        if (!s.bitti || s.hata) bitir(false, s.bitti ? hataOzeti(s.hata) : "Bitmedi.");
+        else {
+          const k = (await dogrudan("GET", `${AYAR.DUGUM}/${kimlik}`)) || {};
+          const ok = k.durum === "cozuldu" && "aciklama" in k && "lab" in k;
+          let ek = "";
+          if (k.durum === "cozuldu" && !("aciklama" in k)) ek = "\nDurum değişti ama diğer alanlar SİLİNDİ! PUT kaydı baştan yazar; PATCH kullanın.";
+          bitir(ok, `Kullanılan istek: ${ARA.gunluk.join(", ")} | Buluttaki kayıt: ${JSON.stringify(k)}${ek}`);
+        }
+      }
+
+      // 5
+      bitir = testKutusu(5, "arizaSil() kaydı siliyor");
+      if (!kimlik) bitir(false, "Test 2 geçmeden yapılamaz.");
+      else {
+        s = await sureli(arizaSil(kimlik), 20000);
+        if (!s.bitti || s.hata) bitir(false, s.bitti ? hataOzeti(s.hata) : "Bitmedi.");
+        else {
+          const kalan = await dogrudan("GET", `${AYAR.DUGUM}/${kimlik}`);
+          bitir(kalan === null, kalan === null ? "" : "Kayıt hâlâ bulutta: " + JSON.stringify(kalan));
+        }
+      }
+
+      // 6
+      bitir = testKutusu(6, "İlk yanıt kaybolunca: zaman aşımı + tekrar + TEK kayıt");
+      const isaret2 = "KAYIP-" + Math.random().toString(36).slice(2, 8);
+      const ustSinir = Math.min(AYAR.ZAMAN_ASIMI_MS * AYAR.DENEME_SAYISI + 15000, 60000);
+      ARA.mod = "kayip"; ARA.kayipBitti = false; ARA.gunluk = [];
+      s = await sureli(arizaBildir("Lab-K", "PC-98", isaret2 + " kayip yanit"), ustSinir);
+      ARA.mod = "gecir";
+      const kayitlar = await isaretliler(isaret2);
+      const sayi = Object.keys(kayitlar).length;
+      const bilgi = `Gönderilen istekler: ${ARA.gunluk.join(", ") || "-"}\nBulutta bu bildirimden ${sayi} kayıt var.`;
+      if (!s.bitti) bitir(false, bilgi + "\nFonksiyon hiç bitmedi: fetch'e AbortController ile zaman aşımı verilmeli (B1).");
+      else if (s.hata) bitir(false, bilgi + "\nFonksiyon hata fırlattı: " + hataOzeti(s.hata) + "\nZaman aşımından sonra TEKRAR DENEME yapılmalı (B9).");
+      else if (sayi > 1) bitir(false, bilgi + "\nÇİFT KAYIT! İlk istek aslında buluta ulaşmıştı; yanıtı kayboldu.\nPOST'u tekrarlamak bulutta YENİ bir kayıt daha açar.\nÇözüm (B10): kimliği uygulamada üretin, PUT kullanın.");
+      else if (sayi === 1 && s.deger in kayitlar) bitir(true, bilgi);
+      else bitir(false, bilgi + `\nDönen kimlik (${s.deger}) buluttaki kayıtla eşleşmiyor.`);
+      for (const k of Object.keys(kayitlar)) await dogrudan("DELETE", `${AYAR.DUGUM}/${k}`);
+
+      // 7
+      bitir = testKutusu(7, "401 (izin yok) cevabı tekrar denenmiyor");
+      ARA.mod = "401"; ARA.gunluk = [];
+      s = await sureli(arizalariListele(), 30000);
+      ARA.mod = "gecir";
+      const n = ARA.gunluk.length;
+      if (!s.bitti) bitir(false, "Bitmedi.");
+      else if (!s.hata) bitir(false, "401 geldi ama fonksiyon hata vermedi; BulutHatasi fırlatmalıydı.");
+      else if (n > 1) bitir(false, `401 için ${n} kez denendi. 4xx 'isteğin hatalı' demektir; aynı isteği tekrarlamak sonucu değiştirmez.`);
+      else bitir(true, "1 deneme, sonra hata: " + hataOzeti(s.hata));
+
+      for (const k of Object.keys(await isaretliler(isaret))) await dogrudan("DELETE", `${AYAR.DUGUM}/${k}`);
+      sonucYaz();
+      dugme.disabled = false;
+    }
+
+    function sonucYaz() {
+      document.getElementById("sonuc").textContent =
+        `SONUÇ: ${puan} / 7 test geçti` + (puan === 7 ? "  🎉" : "");
+    }
+
+    // ---------------------------------------------- Bölüm C araçları
+    function yaz(metin) { document.getElementById("cikti").textContent = metin; }
+
+    document.getElementById("calistir").addEventListener("click", testleriCalistir);
+    document.getElementById("kuyrukGoster").addEventListener("click", () => {
+      const anahtarlar = Object.keys(localStorage).filter(a => a.startsWith("kuyruk"));
+      yaz(anahtarlar.length ? anahtarlar.map(a => a + " =\n" + localStorage.getItem(a)).join("\n\n") : "Kuyrukla ilgili kayıt yok.");
+    });
+    document.getElementById("kuyrukBoz").addEventListener("click", () => {
+      localStorage.setItem("kuyruk", "bozuk{");
+      yaz('kuyruk = "bozuk{"  yazıldı. Şimdi uygulamayı (index.html) yenileyin.');
+    });
+    document.getElementById("jetonGoster").addEventListener("click", () => {
+      let j = null;
+      try { j = JSON.parse(localStorage.getItem("jeton")); } catch (e) { }
+      if (!j) return yaz("Kayıtlı jeton yok (API_KEY boş ya da henüz istek yapılmadı).");
+      const govde = j.idToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      const icerik = JSON.parse(decodeURIComponent(escape(atob(govde))));
+      yaz("JETON (ilk 40 karakter): " + j.idToken.slice(0, 40) + "…\n\n" +
+          "Jetonun ortasındaki bölüm ŞİFRELİ DEĞİL, sadece Base64. Çözülmüş hâli:\n" +
+          JSON.stringify(icerik, null, 2) +
+          "\n\nGeçerlilik bitişi: " + new Date(icerik.exp * 1000).toLocaleString("tr-TR"));
+    });
+    document.getElementById("jetonSil").addEventListener("click", () => {
+      localStorage.removeItem("jeton");
+      yaz("Jeton silindi. Bir sonraki istekte yeni jeton alınacak.");
+    });
+  </script>
+</body>
+</html>
