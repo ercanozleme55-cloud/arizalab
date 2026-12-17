@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Canlı Dinleyici</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #10181c; color: #e6eef0; }
+    header { padding: 12px 14px; background: #1b2a30; }
+    h1 { margin: 0 0 8px; font-size: 1.1rem; }
+    .satir { display: flex; gap: 6px; }
+    input { flex: 1; font-size: 1rem; padding: 8px; border-radius: 6px; border: 0; }
+    button { font-size: 1rem; padding: 8px 12px; border: 0; border-radius: 6px; background: #3fb6c9; color: #10181c; font-weight: 700; }
+    #durum { font-size: .85rem; margin-top: 8px; }
+    main { padding: 10px 14px; }
+    h2 { font-size: .9rem; color: #8fb3bc; margin: 14px 0 6px; }
+    pre { background: #1b2a30; padding: 10px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; font-size: .8rem; margin: 0; }
+    #olaylar { list-style: none; padding: 0; margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: .78rem; }
+    #olaylar li { padding: 6px 8px; border-bottom: 1px solid #24363d; word-break: break-all; }
+    .put { color: #7fe0a0; } .patch { color: #ffd479; } .sil { color: #ff8f8f; } .sistem { color: #8fb3bc; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📡 Canlı Dinleyici</h1>
+    <div class="satir">
+      <input id="dugum" value="ogrenciler" aria-label="Dinlenecek düğüm">
+      <button id="dinle">Dinle</button>
+    </div>
+    <div id="durum">Bağlı değil</div>
+  </header>
+  <main>
+    <h2>Bu telefondaki kopya (son durum)</h2>
+    <pre id="kopya">null</pre>
+    <h2>Gelen olaylar (en yeni üstte)</h2>
+    <ul id="olaylar"></ul>
+  </main>
+
+  <script>
+    ["ayarlar.js", "ag.js"].forEach(function (ad) {
+      var s = document.createElement("script");
+      s.src = ad + "?t=" + Date.now();
+      s.async = false;
+      document.body.appendChild(s);
+    });
+  </script>
+  <script>
+    let kaynak = null;
+    let kopya = null;   // buluttaki verinin bu telefondaki kopyası
+
+    function olayYaz(sinif, metin) {
+      const li = document.createElement("li");
+      li.className = sinif;
+      li.textContent = new Date().toLocaleTimeString("tr-TR") + "  " + metin;
+      document.getElementById("olaylar").prepend(li);
+    }
+
+    // path: "/" ya da "/-Nx12/not" gibi; deger: o yola yazılacak veri (null = sil)
+    function yolaYaz(path, deger) {
+      const parcalar = path.split("/").filter(p => p);
+      if (parcalar.length === 0) { kopya = deger; return; }
+      if (kopya === null || typeof kopya !== "object") kopya = {};
+      let dugum = kopya;
+      for (const p of parcalar.slice(0, -1)) {
+        if (dugum[p] === null || typeof dugum[p] !== "object") dugum[p] = {};
+        dugum = dugum[p];
+      }
+      const son = parcalar[parcalar.length - 1];
+      if (deger === null) delete dugum[son]; else dugum[son] = deger;
+    }
+
+    function kopyayiGoster() {
+      document.getElementById("kopya").textContent = JSON.stringify(kopya, null, 2);
+    }
+
+    async function dinle() {
+      if (kaynak) kaynak.close();
+      kopya = null;
+      const dugum = document.getElementById("dugum").value.trim();
+      const adres = (typeof adresYap === "function")
+        ? await adresYap(dugum)                       // ag.js varsa (Bölüm B'den sonra) jetonu o ekler
+        : `${AYAR.DB_URL}/${dugum}.json`;
+      kaynak = new EventSource(adres);
+      document.getElementById("durum").textContent = "Bağlanıyor: /" + dugum;
+
+      kaynak.onopen = () => {
+        document.getElementById("durum").textContent = "🟢 Bağlantı açık, /" + dugum + " dinleniyor";
+        olayYaz("sistem", "Bağlantı açıldı (tek bir HTTP isteği, kapanmadan bekliyor)");
+      };
+      kaynak.onerror = () => {
+        const kapali = kaynak.readyState === EventSource.CLOSED;
+        document.getElementById("durum").textContent = kapali ? "🔴 Bağlantı reddedildi" : "🟠 Koptu, tarayıcı yeniden deniyor…";
+        olayYaz("sil", kapali ? "Bulut bağlantıyı reddetti (kurallar / jeton?)" : "Bağlantı koptu");
+      };
+      kaynak.addEventListener("put", e => {
+        const o = JSON.parse(e.data);
+        yolaYaz(o.path, o.data);
+        kopyayiGoster();
+        if (o.path === "/") olayYaz("put", "İLK DURUM / TAM YENİLEME geldi");
+        else if (o.data === null) olayYaz("sil", "SİLİNDİ " + o.path);
+        else olayYaz("put", "put " + o.path + " → " + JSON.stringify(o.data));
+      });
+      kaynak.addEventListener("patch", e => {
+        const o = JSON.parse(e.data);
+        for (const alan in o.data) yolaYaz(o.path.replace(/\/$/, "") + "/" + alan, o.data[alan]);
+        kopyayiGoster();
+        olayYaz("patch", "patch " + o.path + " → " + JSON.stringify(o.data));
+      });
+      kaynak.addEventListener("keep-alive", () => olayYaz("sistem", "keep-alive (bulut: hâlâ buradayım)"));
+      kaynak.addEventListener("cancel", () => olayYaz("sil", "cancel: kurallar okumaya artık izin vermiyor"));
+      kaynak.addEventListener("auth_revoked", () => {
+        olayYaz("sil", "auth_revoked: jetonun süresi doldu, yeniden bağlanılıyor");
+        localStorage.removeItem("jeton");
+        dinle();
+      });
+    }
+
+    document.getElementById("dinle").addEventListener("click", dinle);
+    window.addEventListener("load", dinle);
+  </script>
+</body>
+</html>
