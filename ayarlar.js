@@ -5,7 +5,7 @@ const AYAR = {
   DB_URL: "https://agprog-251903036-929fa-default-rtdb.europe-west1.firebasedatabase.app",
 
   // Bölüm C1'de doldurulacak: Proje ayarları > Genel > Web API Anahtarı
-  API_KEY: "AIzaSyC30y33uXsKTT2vr9KWrv0Ea0Y5TVjqJwY",
+  API_KEY: "AIzaSyC3Oy33uXsKTT2vr9KWrv0EaOY5TVjqJwY",
 
   ZAMAN_ASIMI_MS: 4000,   // cevabı en fazla 4 saniye bekle
   DENEME_SAYISI: 3,       // başarısız isteği toplam 3 kez dene
